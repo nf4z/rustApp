@@ -19,29 +19,7 @@ jobs:
         run: |
           $version = "0.1.${{ github.run_number }}"
           $manifest = Get-Content Cargo.toml -Raw
-          $manifest = $manifest -replace '(?m)^version = "[^"]+"
-          Set-Content -Path Cargo.toml -Value $manifest -NoNewline
-      - name: Build optimized executable
-        run: cargo build --release
-      - name: Create SHA-256 checksum
-        shell: pwsh
-        run: |
-          $exe = "target/release/roblox-archive-dashboard.exe"
-          if (!(Test-Path $exe)) { throw "Missing build output: $exe" }
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  roblox-archive-dashboard.exe" | Out-File -Encoding ascii SHA256SUMS.txt
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v0.1.${{ github.run_number }}
-          name: Roblox Archive Dashboard v0.1.${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          generate_release_notes: true
-          make_latest: true
-          files: |
-            target/release/roblox-archive-dashboard.exe
-            SHA256SUMS.txt
-, "version = `"$version`""
+          $manifest = $manifest -replace 'version = "0.1.0"', "version = `"$version`""
           Set-Content -Path Cargo.toml -Value $manifest -NoNewline
       - name: Build optimized executable
         run: cargo build --release
