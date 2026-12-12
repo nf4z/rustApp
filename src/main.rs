@@ -432,7 +432,7 @@ fn overview_metric(ui: &mut egui::Ui, label: &str, value: &str, note: &str) {
 fn stat_tile(ui: &mut egui::Ui, label: &str, value: String) {
     egui::Frame::none()
         .fill(PANEL_ALT)
-        .rounding(egui::CornerRadius::same(7))
+        .rounding(egui::Rounding::same(7.0))
         .inner_margin(egui::Margin::symmetric(8.0, 7.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
