@@ -1,4 +1,4 @@
-mod updater;
+mod updater;\nmod bridge;
 
 use eframe::egui;
 use reqwest::blocking::Client;
@@ -12,7 +12,7 @@ struct Dashboard {
     client: Client, tx: Sender<FetchResult>, rx: Receiver<FetchResult>,
     update_rx: Receiver<updater::UpdateMessage>, data: Option<Value>,
     loading: bool, status: String, update_status: String, error: Option<String>,
-    search: String, last_updated: String, next_refresh: Instant,
+    search: String, last_updated: String, next_refresh: Instant,\n    bridge: bridge::Bridge, config_json: String, bridge_message: String,
 }
 impl Dashboard {
     fn new() -> Self {
@@ -25,7 +25,7 @@ impl Dashboard {
         let mut app = Self { client, tx, rx, update_rx, data: None, loading: false,
             status: "Connecting…".into(), update_status: "Checking for updates…".into(),
             error: None, search: String::new(), last_updated: "—".into(),
-            next_refresh: Instant::now() };
+            next_refresh: Instant::now(), bridge: bridge::Bridge::start(),\n            config_json: "{\\n  \\"autoHatch\\": true\\n}".into(), bridge_message: String::new() };
         app.fetch();
         app
     }
@@ -75,7 +75,7 @@ impl eframe::App for Dashboard {
 
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("Roblox Archive");
+                ui.heading("BGSI Control Center");
                 ui.colored_label(if self.error.is_some() { egui::Color32::RED } else { egui::Color32::GREEN }, "●");
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -88,7 +88,7 @@ impl eframe::App for Dashboard {
         });
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| { ui.heading("Overview"); ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search accounts…").desired_width(200.0)); });
-            let Some(data) = self.data.as_ref() else { ui.spinner(); ui.label("Waiting for dashboard API…"); return; };
+            let snap = self.bridge.snapshot();\n            if let Some(live) = snap.latest.as_ref() {\n                ui.horizontal_wrapped(|ui| {\n                    metric(ui, "PLAYER", live.get("username").and_then(Value::as_str).unwrap_or("Unknown").to_string());\n                    metric(ui, "HATCH RATE", format!("{}/min", live.get("hatchRate").and_then(Value::as_u64).unwrap_or(0)));\n                    metric(ui, "CURRENT EGG", live.get("currentEgg").and_then(Value::as_str).unwrap_or("—").to_string());\n                    metric(ui, "SCRIPT", live.get("scriptVersion").and_then(Value::as_str).unwrap_or("—").to_string());\n                });\n                ui.separator();\n                ui.label(format!("Status: {} · Place: {} · Uptime: {}s", live.get("status").and_then(Value::as_str).unwrap_or("—"), live.get("placeId").and_then(Value::as_str).unwrap_or("—"), live.get("uptimeSeconds").and_then(Value::as_u64).unwrap_or(0)));\n            } else { ui.label("Waiting for BGSIScript heartbeat…"); }\n            let Some(data) = self.data.as_ref() else { return; };
             let accounts = data.get("accounts").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
             let online = accounts.iter().filter(|a| a.get("online").and_then(Value::as_bool).unwrap_or(false)).count();
             let rate: u64 = accounts.iter().map(|a| a.get("hatchRate").and_then(Value::as_u64).unwrap_or(0)).sum();
