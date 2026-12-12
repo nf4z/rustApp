@@ -1,11 +1,12 @@
 use serde_json::{json, Value};
-use std::{collections::VecDeque, io::Read, net::SocketAddr, sync::{Arc, Mutex}, thread, time::{Duration, Instant}};
+use std::{collections::{HashMap, VecDeque}, io::Read, sync::{Arc, Mutex}, thread, time::{Duration, Instant}};
 use tiny_http::{Header, Method, Response, Server};
 
 #[derive(Clone)]
 pub struct Bridge { inner: Arc<Mutex<State>> }
 struct State {
     latest: Option<Value>,
+    sessions: HashMap<String, (Value, Instant)>,
     last_seen: Option<Instant>,
     commands: VecDeque<Value>,
     next_id: u64,
@@ -16,6 +17,7 @@ struct State {
 #[derive(Clone)]
 pub struct Snapshot {
     pub latest: Option<Value>,
+    pub sessions: Vec<Value>,
     pub connected: bool,
     pub age: Option<Duration>,
     pub queued: usize,
@@ -26,7 +28,7 @@ pub struct Snapshot {
 impl Bridge {
     pub fn start() -> Self {
         let bridge = Self { inner: Arc::new(Mutex::new(State {
-            latest: None, last_seen: None, commands: VecDeque::new(), next_id: 1,
+            latest: None, sessions: HashMap::new(), last_seen: None, commands: VecDeque::new(), next_id: 1,
             acknowledgements: VecDeque::new(), request_count: 0, port: 0,
         })) };
         let state = bridge.inner.clone();
@@ -60,8 +62,13 @@ impl Bridge {
                     match parsed {
                         Some(payload) if payload.is_object() => {
                             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                            let now = Instant::now();
                             guard.latest = Some(payload.clone());
-                            guard.last_seen = Some(Instant::now());
+                            let user_id = payload.get("userId").and_then(Value::as_str).filter(|s| !s.is_empty())
+                                .map(str::to_owned).unwrap_or_else(|| payload.get("username").and_then(Value::as_str).unwrap_or("unknown").to_owned());
+                            guard.sessions.insert(user_id, (payload.clone(), now));
+                            guard.sessions.retain(|_, (_, seen)| now.duration_since(*seen) < Duration::from_secs(45));
+                            guard.last_seen = Some(now);
                             guard.request_count = guard.request_count.saturating_add(1);
                             if let Some(results) = payload.get("commandResults").and_then(Value::as_array) {
                                 for result in results {
@@ -88,7 +95,9 @@ impl Bridge {
     pub fn snapshot(&self) -> Snapshot {
         let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let age = state.last_seen.map(|t| t.elapsed());
-        Snapshot { latest: state.latest.clone(), connected: age.map(|a| a < Duration::from_secs(5)).unwrap_or(false),
+        let mut sessions: Vec<Value> = state.sessions.values().map(|(value, _)| value.clone()).collect();
+        sessions.sort_by(|a, b| a.get("username").and_then(Value::as_str).unwrap_or("").cmp(b.get("username").and_then(Value::as_str).unwrap_or("")));
+        Snapshot { latest: state.latest.clone(), sessions, connected: age.map(|a| a < Duration::from_secs(5)).unwrap_or(false),
             age, queued: state.commands.len(), request_count: state.request_count,
             acknowledgements: state.acknowledgements.iter().cloned().collect(), port: state.port }
     }
