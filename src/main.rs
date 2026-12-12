@@ -178,7 +178,7 @@ impl eframe::App for Dashboard {
                         let egg_asset = player.get("config").and_then(|c| c.get("dashboardCurrentEggIcon")).map(field_value).unwrap_or_default();
                         let egg_key = if egg_asset == "—" || egg_asset.is_empty() { String::new() } else { format!("egg:{egg_asset}") };
                         ui.allocate_ui_with_layout(egui::vec2(card_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                            egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
+                            egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
                                 ui.set_min_width(card_width - 30.0);
                                 ui.set_min_height(310.0);
                                 ui.horizontal(|ui| {
@@ -197,7 +197,7 @@ impl eframe::App for Dashboard {
                                     });
                                 });
                                 ui.add_space(10.0);
-                                egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                                egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
                                     ui.set_min_width(card_width - 54.0);
                                     ui.horizontal(|ui| {
                                         if let Some(texture) = self.textures.get(&egg_key) {
