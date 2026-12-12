@@ -14,12 +14,12 @@ pub fn start() -> Receiver<UpdateMessage> {
             .user_agent(concat!("RobloxArchiveDashboard/", env!("CARGO_PKG_VERSION"))).build() {
             Ok(client) => match check(&client) {
                 Ok(Some(path)) => { let _ = tx.send(UpdateMessage::Ready(path)); return; }
-                Ok(None) => { let _ = tx.send(UpdateMessage::Status("Up to date".into())); }
+                Ok(None) => { let _ = tx.send(UpdateMessage::Status("Up to date · auto-checking every 2 min".into())); }
                 Err(e) => { let _ = tx.send(UpdateMessage::Status(format!("Update check failed: {e}"))); }
             },
             Err(e) => { let _ = tx.send(UpdateMessage::Status(format!("Updater unavailable: {e}"))); }
         }
-        thread::sleep(Duration::from_secs(300));
+        thread::sleep(Duration::from_secs(120));
     }).expect("updater thread");
     rx
 }
