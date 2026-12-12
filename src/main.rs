@@ -28,9 +28,7 @@ impl Dashboard {
             status: "Connecting…".into(), update_status: "Checking for updates…".into(),
             error: None, search: String::new(), last_updated: "—".into(),
             next_refresh: Instant::now(), bridge: bridge::Bridge::start(),
-            config_json: "{\
-  \\"autoHatch\\": true\
-}".into(), bridge_message: String::new() };
+            config_json: r#"{"autoHatch": true}"#.into(), bridge_message: String::new() };
         app.fetch();
         app
     }
