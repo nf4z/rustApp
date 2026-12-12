@@ -163,7 +163,7 @@ impl eframe::App for Dashboard {
         let snap = self.bridge.snapshot();
 
         egui::TopBottomPanel::top("app_header")
-            .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(22.0, 16.0)))
+            .frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(22.0, 16.0)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
@@ -180,7 +180,7 @@ impl eframe::App for Dashboard {
             });
 
         egui::TopBottomPanel::bottom("connection_footer")
-            .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(18.0, 8.0)))
+            .frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(18.0, 8.0)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     status_dot(ui, snap.connected);
@@ -214,7 +214,7 @@ impl eframe::App for Dashboard {
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(20.0, 18.0)))
+            .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::symmetric(20.0, 18.0)))
             .show(ctx, |ui| {
                 let players = snap.sessions;
                 let online = players.len();
@@ -318,7 +318,7 @@ fn draw_player_card(
             if let Some(texture) = avatar {
                 ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(54.0, 54.0)));
             } else {
-                egui::Frame::new().fill(PANEL_ALT).corner_radius(egui::CornerRadius::same(12))
+                egui::Frame::none().fill(PANEL_ALT).rounding(egui::Rounding::same(12.0))
                     .show(ui, |ui| {
                         ui.set_min_size(egui::vec2(54.0, 54.0));
                         ui.centered_and_justified(|ui| { ui.label(egui::RichText::new("PLAYER").size(9.0).strong().color(TEXT_MUTED)); });
@@ -336,16 +336,16 @@ fn draw_player_card(
         });
 
         ui.add_space(14.0);
-        let mut egg = egui::Frame::new().fill(PANEL_ALT)
+        let mut egg = egui::Frame::none().fill(PANEL_ALT)
             .stroke(egui::Stroke::new(1.0, BORDER))
-            .corner_radius(egui::CornerRadius::same(10))
+            .rounding(egui::Rounding::same(10.0))
             .inner_margin(egui::Margin::same(12.0));
         egg.show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(texture) = egg_image {
                     ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(48.0, 48.0)));
                 } else {
-                    egui::Frame::new().fill(PANEL).corner_radius(egui::CornerRadius::same(8))
+                    egui::Frame::none().fill(PANEL).rounding(egui::Rounding::same(8.0))
                         .show(ui, |ui| {
                             ui.set_min_size(egui::vec2(48.0, 48.0));
                             ui.centered_and_justified(|ui| { ui.label(egui::RichText::new("EGG").size(10.0).strong().color(TEXT_MUTED)); });
@@ -405,20 +405,20 @@ fn status_dot(ui: &mut egui::Ui, connected: bool) {
 
 fn status_pill(ui: &mut egui::Ui, connected: bool, label: &str) {
     let color = if connected { GREEN } else { TEXT_MUTED };
-    egui::Frame::new()
+    egui::Frame::none()
         .fill(if connected { egui::Color32::from_rgb(19, 48, 42) } else { PANEL_ALT })
         .stroke(egui::Stroke::new(1.0, if connected { egui::Color32::from_rgb(38, 91, 75) } else { BORDER }))
-        .corner_radius(egui::CornerRadius::same(20))
+        .rounding(egui::Rounding::same(20.0))
         .inner_margin(egui::Margin::symmetric(10.0, 5.0))
         .show(ui, |ui| { ui.label(egui::RichText::new(label).size(9.0).strong().color(color)); });
 }
 
 fn overview_metric(ui: &mut egui::Ui, label: &str, value: &str, note: &str) {
     let width = ((ui.available_width() - 20.0) / 3.0).max(150.0);
-    egui::Frame::new()
+    egui::Frame::none()
         .fill(PANEL)
         .stroke(egui::Stroke::new(1.0, BORDER))
-        .corner_radius(egui::CornerRadius::same(10))
+        .rounding(egui::Rounding::same(10.0))
         .inner_margin(egui::Margin::symmetric(14.0, 11.0))
         .show(ui, |ui| {
             ui.set_min_width(width);
@@ -430,9 +430,9 @@ fn overview_metric(ui: &mut egui::Ui, label: &str, value: &str, note: &str) {
 }
 
 fn stat_tile(ui: &mut egui::Ui, label: &str, value: String) {
-    egui::Frame::new()
+    egui::Frame::none()
         .fill(PANEL_ALT)
-        .corner_radius(egui::CornerRadius::same(7))
+        .rounding(egui::CornerRadius::same(7))
         .inner_margin(egui::Margin::symmetric(8.0, 7.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
