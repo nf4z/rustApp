@@ -1,7 +1,7 @@
 use reqwest::blocking::Client;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{fs, path::PathBuf, sync::mpsc::{self, Receiver, Sender}, thread, time::Duration};
+use std::{fs, path::PathBuf, sync::mpsc::{self, Receiver}, thread, time::Duration};
 
 const RELEASE_API: &str = "https://api.github.com/repos/nf4z/rustApp/releases/latest";
 pub enum UpdateMessage { Status(String), Ready(PathBuf) }
