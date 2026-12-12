@@ -178,9 +178,14 @@ impl eframe::App for Dashboard {
                         let egg_asset = player.get("config").and_then(|c| c.get("dashboardCurrentEggIcon")).map(field_value).unwrap_or_default();
                         let egg_key = if egg_asset == "—" || egg_asset.is_empty() { String::new() } else { format!("egg:{egg_asset}") };
                         ui.allocate_ui_with_layout(egui::vec2(card_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                            egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+                            {
+                                let mut player_card = egui::Frame::group(ui.style());
+                                player_card.fill = egui::Color32::from_rgb(24, 29, 43);
+                                player_card.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(57, 69, 94));
+                                player_card.inner_margin = egui::Margin::same(14);
+                                player_card.show(ui, |ui| {
                                 ui.set_min_width(card_width - 30.0);
-                                ui.set_min_height(310.0);
+                                ui.set_min_height(300.0);
                                 ui.horizontal(|ui| {
                                     if let Some(texture) = self.textures.get(&user_key) {
                                         ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(48.0, 48.0)));
@@ -197,7 +202,12 @@ impl eframe::App for Dashboard {
                                     });
                                 });
                                 ui.add_space(10.0);
-                                egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+                                {
+                                    let mut egg_panel = egui::Frame::group(ui.style());
+                                    egg_panel.fill = egui::Color32::from_rgb(17, 22, 34);
+                                    egg_panel.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(43, 54, 76));
+                                    egg_panel.inner_margin = egui::Margin::same(10);
+                                    egg_panel.show(ui, |ui| {
                                     ui.set_min_width(card_width - 54.0);
                                     ui.horizontal(|ui| {
                                         if let Some(texture) = self.textures.get(&egg_key) {
@@ -216,7 +226,8 @@ impl eframe::App for Dashboard {
                                             });
                                         });
                                     });
-                                });
+                                    });
+                                }
                                 ui.add_space(8.0);
                                 egui::Grid::new(format!("player-stats-{user_key}")).num_columns(3).spacing(egui::vec2(12.0, 12.0)).show(ui, |ui| {
                                     stat_tile(ui,"Luck",field(player,"luckPercent"));
@@ -233,7 +244,8 @@ impl eframe::App for Dashboard {
                                 });
                                 ui.add_space(8.0);
                                 ui.label(egui::RichText::new(format!("{} · {}s uptime · Best: {}", field(player,"gameName"), field(player,"uptimeSeconds"), field(player,"bestHatchName"))).small().weak());
-                            });
+                                });
+                            }
                         });
                     }
                 });
@@ -242,10 +254,17 @@ impl eframe::App for Dashboard {
     }
 }
 fn format_number(value: &str) -> String {
-    let (integer, fraction) = value.split_once('.').unwrap_or((value, ""));
+    let parsed = match value.trim().parse::<f64>() {
+        Ok(number) if number.is_finite() => number,
+        _ => return value.to_owned(),
+    };
+    // Trim binary floating-point noise from Roblox telemetry (e.g. 52391.03124999997).
+    let rounded = format!("{parsed:.2}");
+    let normalized = rounded.trim_end_matches('0').trim_end_matches('.');
+    let (integer, fraction) = normalized.split_once('.').unwrap_or((normalized, ""));
     let negative = integer.starts_with('-');
     let digits = integer.trim_start_matches('-');
-    let mut grouped = String::with_capacity(value.len() + value.len() / 3);
+    let mut grouped = String::with_capacity(normalized.len() + normalized.len() / 3);
     for (index, ch) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index) % 3 == 0 { grouped.push(','); }
         grouped.push(ch);
