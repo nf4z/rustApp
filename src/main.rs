@@ -228,7 +228,14 @@ fn format_number(value: &str) -> String {
     grouped
 }
 fn field_value(v: &Value) -> String { v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()) }
-fn field(v: &Value, k: &str) -> String { v.get(k).map(|x| if let Some(s)=x.as_str(){s.into()}else{x.to_string()}).unwrap_or_else(|| "—".into()) }
+fn field(v: &Value, k: &str) -> String {
+    v.get(k).map(|x| {
+        let raw = if let Some(s) = x.as_str() { s.to_owned() } else { x.to_string() };
+        let numeric = raw.chars().all(|ch| ch.is_ascii_digit() || ch == '.' || ch == '-')
+            && raw.chars().any(|ch| ch.is_ascii_digit());
+        if numeric { format_number(&raw) } else { raw }
+    }).unwrap_or_else(|| "—".into())
+}
 fn metric(ui: &mut egui::Ui, label: &str, value: String) {
     egui::Frame::group(ui.style()).show(ui, |ui| { ui.set_min_width(170.0); ui.label(egui::RichText::new(label).small().weak()); ui.heading(value); });
 }
