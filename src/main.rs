@@ -1,4 +1,5 @@
 mod updater;
+mod bridge;
 
 use eframe::egui;
 use reqwest::blocking::Client;
@@ -13,6 +14,7 @@ struct Dashboard {
     update_rx: Receiver<updater::UpdateMessage>, data: Option<Value>,
     loading: bool, status: String, update_status: String, error: Option<String>,
     search: String, last_updated: String, next_refresh: Instant,
+    bridge: bridge::Bridge, config_json: String, bridge_message: String,
 }
 impl Dashboard {
     fn new() -> Self {
@@ -25,7 +27,8 @@ impl Dashboard {
         let mut app = Self { client, tx, rx, update_rx, data: None, loading: false,
             status: "Connecting…".into(), update_status: "Checking for updates…".into(),
             error: None, search: String::new(), last_updated: "—".into(),
-            next_refresh: Instant::now() };
+            next_refresh: Instant::now(), bridge: bridge::Bridge::start(),
+            config_json: r#"{"autoHatch": true}"#.into(), bridge_message: String::new() };
         app.fetch();
         app
     }
@@ -75,7 +78,7 @@ impl eframe::App for Dashboard {
 
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("Roblox Archive");
+                ui.heading("BGSI Control Center");
                 ui.colored_label(if self.error.is_some() { egui::Color32::RED } else { egui::Color32::GREEN }, "●");
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -86,9 +89,41 @@ impl eframe::App for Dashboard {
             ui.label(egui::RichText::new(format!("Auto-updater: {}", self.update_status)).small().weak());
             if let Some(e) = &self.error { ui.colored_label(egui::Color32::LIGHT_RED, e); }
         });
+        egui::TopBottomPanel::bottom("bridge").show(ctx, |ui| {
+            let snap = self.bridge.snapshot();
+            ui.horizontal(|ui| {
+                ui.colored_label(if snap.connected { egui::Color32::GREEN } else { egui::Color32::GRAY }, "●");
+                ui.strong("BGSIScript Local Bridge");
+                ui.label(if snap.connected { format!("Connected · {} ms · {} requests", snap.age.unwrap_or_default().as_millis(), snap.request_count) } else { "Waiting on 127.0.0.1:17676".into() });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.label(format!("{} queued", snap.queued)); });
+            });
+            ui.collapsing("Remote config", |ui| {
+                ui.label("Send an apply-config command to the connected BGSIScript instance. BGSIScript validates allowed keys.");
+                ui.add(egui::TextEdit::multiline(&mut self.config_json).desired_rows(4).desired_width(f32::INFINITY).code_editor());
+                if ui.button("Send config to game").clicked() {
+                    match serde_json::from_str::<Value>(&self.config_json).map_err(|e| e.to_string())
+                        .and_then(|v| self.bridge.queue_config(v)) {
+                        Ok(id) => self.bridge_message = format!("Config command #{id} queued"),
+                        Err(e) => self.bridge_message = e,
+                    }
+                }
+                if !self.bridge_message.is_empty() { ui.label(&self.bridge_message); }
+            });
+        });
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.horizontal(|ui| { ui.heading("Overview"); ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search accounts…").desired_width(200.0)); });
-            let Some(data) = self.data.as_ref() else { ui.spinner(); ui.label("Waiting for dashboard API…"); return; };
+            ui.horizontal(|ui| { ui.heading("Live game session"); ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search accounts…").desired_width(200.0)); });
+            let snap = self.bridge.snapshot();
+            if let Some(live) = snap.latest.as_ref() {
+                ui.horizontal_wrapped(|ui| {
+                    metric(ui, "PLAYER", live.get("username").and_then(Value::as_str).unwrap_or("Unknown").to_string());
+                    metric(ui, "HATCH RATE", format!("{}/min", live.get("hatchRate").and_then(Value::as_u64).unwrap_or(0)));
+                    metric(ui, "CURRENT EGG", live.get("currentEgg").and_then(Value::as_str).unwrap_or("—").to_string());
+                    metric(ui, "SCRIPT", live.get("scriptVersion").and_then(Value::as_str).unwrap_or("—").to_string());
+                });
+                ui.separator();
+                ui.label(format!("Status: {} · Place: {} · Uptime: {}s", live.get("status").and_then(Value::as_str).unwrap_or("—"), live.get("placeId").and_then(Value::as_str).unwrap_or("—"), live.get("uptimeSeconds").and_then(Value::as_u64).unwrap_or(0)));
+            } else { ui.label("Waiting for BGSIScript heartbeat…"); }
+            let Some(data) = self.data.as_ref() else { return; };
             let accounts = data.get("accounts").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
             let online = accounts.iter().filter(|a| a.get("online").and_then(Value::as_bool).unwrap_or(false)).count();
             let rate: u64 = accounts.iter().map(|a| a.get("hatchRate").and_then(Value::as_u64).unwrap_or(0)).sum();
