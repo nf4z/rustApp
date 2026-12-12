@@ -11,6 +11,7 @@ struct State {
     next_id: u64,
     acknowledgements: VecDeque<Value>,
     request_count: u64,
+    port: u16,
 }
 #[derive(Clone)]
 pub struct Snapshot {
@@ -20,24 +21,36 @@ pub struct Snapshot {
     pub queued: usize,
     pub request_count: u64,
     pub acknowledgements: Vec<Value>,
+    pub port: u16,
 }
 impl Bridge {
     pub fn start() -> Self {
         let bridge = Self { inner: Arc::new(Mutex::new(State {
             latest: None, last_seen: None, commands: VecDeque::new(), next_id: 1,
-            acknowledgements: VecDeque::new(), request_count: 0,
+            acknowledgements: VecDeque::new(), request_count: 0, port: 0,
         })) };
         let state = bridge.inner.clone();
         thread::Builder::new().name("bgsi-local-bridge".into()).spawn(move || {
-            let server = match Server::http("127.0.0.1:17676") {
-                Ok(server) => server,
-                Err(error) => { eprintln!("BGSI bridge could not bind 127.0.0.1:17676: {error}"); return; }
+            // Select an available loopback port. Larp discovers it by probing
+            // this range, so no executor-side configuration is required.
+            let mut bound = None;
+            for port in 17676u16..=17700u16 {
+                if let Ok(server) = Server::http(format!("127.0.0.1:{port}")) {
+                    bound = Some((server, port));
+                    break;
+                }
+            }
+            let (server, port) = match bound {
+                Some(value) => value,
+                None => { eprintln!("BGSI bridge could not bind any port in 17676-17700"); return; }
             };
+            state.lock().unwrap_or_else(|e| e.into_inner()).port = port;
+            eprintln!("BGSI local bridge listening on 127.0.0.1:{port}");
             for mut request in server.incoming_requests() {
                 let method = request.method().clone();
                 let path = request.url().split('?').next().unwrap_or("/");
                 let response = if method == Method::Get && path == "/v1/health" {
-                    Response::from_string("{\"ok\":true,\"relay\":true,\"protocol\":2}")
+                    Response::from_string(format!("{{\"ok\":true,\"relay\":true,\"protocol\":2,\"port\":{port}}}"))
                         .with_header(json_header())
                 } else if method == Method::Post && path == "/v1/heartbeat" {
                     let mut body = String::new();
@@ -77,7 +90,7 @@ impl Bridge {
         let age = state.last_seen.map(|t| t.elapsed());
         Snapshot { latest: state.latest.clone(), connected: age.map(|a| a < Duration::from_secs(5)).unwrap_or(false),
             age, queued: state.commands.len(), request_count: state.request_count,
-            acknowledgements: state.acknowledgements.iter().cloned().collect() }
+            acknowledgements: state.acknowledgements.iter().cloned().collect(), port: state.port }
     }
     pub fn queue_config(&self, config: Value) -> Result<u64, String> {
         if !config.is_object() { return Err("Config must be a JSON object".into()); }

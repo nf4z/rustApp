@@ -94,7 +94,7 @@ impl eframe::App for Dashboard {
             ui.horizontal(|ui| {
                 ui.colored_label(if snap.connected { egui::Color32::GREEN } else { egui::Color32::GRAY }, "●");
                 ui.strong("BGSIScript Local Bridge");
-                ui.label(if snap.connected { format!("Connected · {} ms · {} requests", snap.age.unwrap_or_default().as_millis(), snap.request_count) } else { "Waiting on 127.0.0.1:17676".into() });
+                ui.label(if snap.connected { format!("Connected · 127.0.0.1:{} · {} ms · {} requests", snap.port, snap.age.unwrap_or_default().as_millis(), snap.request_count) } else { format!("Waiting for Larp · relay port {}", snap.port) });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.label(format!("{} queued", snap.queued)); });
             });
             ui.collapsing("Remote config", |ui| {

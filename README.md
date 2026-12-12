@@ -14,3 +14,8 @@ The first working installation must be a build containing the updater. Older cop
 
 
 Release automation is enabled through GitHub Actions. The latest build is published as a GitHub Release when a commit lands on main.
+
+## Larp local relay
+
+The app starts a loopback-only protocol-v2 relay on the first available port in `17676-17700`. Larp automatically probes `/v1/health` across that range, validates the advertised port, then posts heartbeats to `/v1/heartbeat`. The app displays the selected port and accepts remote `apply-config` commands through the existing local bridge. No port needs to be configured manually.
+
