@@ -69,7 +69,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Roblox Archive Dashboard")
             .with_inner_size([680.0, 720.0])
-            .with_min_inner_size([520.0, 360.0]),
+            .with_min_inner_size([600.0, 360.0]),
         renderer: eframe::Renderer::Glow,
         vsync: true,
         ..Default::default()

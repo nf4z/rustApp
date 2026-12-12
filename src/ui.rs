@@ -9,16 +9,18 @@ const PAD: f32 = 10.0;
 const AVATAR: f32 = 36.0;
 
 /// Horizontal positions shared by the column labels and every row.
-struct Columns { name: (f32, f32), egg: (f32, f32), luck: f32 }
+struct Columns { name: (f32, f32), egg: (f32, f32), rate: f32, luck: f32 }
 
 impl Columns {
     fn new(row: Rect) -> Self {
         let start = row.left() + PAD + AVATAR + 12.0;
         let luck = row.right() - PAD;
-        let space = luck - 100.0 - start;
+        let rate = luck - 100.0;
+        let space = rate - 90.0 - start;
         Columns {
             name: (start, space * 0.55 - 12.0),
             egg: (start + space * 0.55, space * 0.45),
+            rate,
             luck,
         }
     }
@@ -41,7 +43,10 @@ fn header(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
                 let (rect, _) = ui.allocate_exact_size(vec2(8.0, 32.0), Sense::hover());
                 ui.painter().circle_filled(rect.center(), 3.5, if snap.connected { GREEN } else { MUTED });
                 let count = snap.players.len();
-                ui.label(egui::RichText::new(format!("{count} player{}", if count == 1 { "" } else { "s" })).size(15.0));
+                // Players who stopped reporting don't add to the total.
+                let total: f64 = snap.players.iter().filter(|p| p.live).filter_map(|p| p.hatch_rate).sum();
+                let plural = if count == 1 { "" } else { "s" };
+                ui.label(egui::RichText::new(format!("{count} player{plural} - {} / s", per_second(total))).size(15.0));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let label = if app.show_config { "Close" } else { "Config" };
                     if theme::button(ui, label, true).clicked() { app.show_config = !app.show_config; }
@@ -130,6 +135,7 @@ fn players(app: &mut Dashboard, ui: &mut Ui, snap: &Snapshot) {
     let y = rect.center().y;
     theme::text(ui, pos2(columns.name.0, y), Align2::LEFT_CENTER, columns.name.1, "Player", 11.0, MUTED);
     theme::text(ui, pos2(columns.egg.0, y), Align2::LEFT_CENTER, columns.egg.1, "Egg", 11.0, MUTED);
+    theme::text(ui, pos2(columns.rate, y), Align2::RIGHT_CENTER, 80.0, "Hatch rate", 11.0, MUTED);
     theme::text(ui, pos2(columns.luck, y), Align2::RIGHT_CENTER, 90.0, "Luck", 11.0, MUTED);
     ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, LINE));
 
@@ -169,8 +175,16 @@ fn player_row(app: &mut Dashboard, ui: &mut Ui, player: &Player) {
     let egg = if player.egg.is_empty() { "—" } else { &player.egg };
     theme::text(ui, pos2(x, y), Align2::LEFT_CENTER, width, egg, 13.0, text);
 
+    let rate = player.hatch_rate.map(|r| format!("{} / s", per_second(r))).unwrap_or_else(|| "—".into());
+    theme::text(ui, pos2(columns.rate, y), Align2::RIGHT_CENTER, 90.0, &rate, 13.0, text);
+
     let luck = player.luck.map(group).unwrap_or_else(|| "—".into());
     theme::text(ui, pos2(columns.luck, y), Align2::RIGHT_CENTER, 90.0, &luck, 15.0, text);
+}
+
+/// Clients report hatches per minute; show per second, to one decimal.
+fn per_second(per_minute: f64) -> String {
+    group((per_minute / 60.0 * 10.0).round() / 10.0)
 }
 
 /// `1234567.5` becomes `1,234,567.5`, with at most two decimals.
@@ -194,5 +208,11 @@ mod tests {
         assert_eq!(super::group(0.0), "0");
         assert_eq!(super::group(15080.0), "15,080");
         assert_eq!(super::group(-52376.661), "-52,376.66");
+    }
+
+    #[test]
+    fn converts_to_per_second() {
+        assert_eq!(super::per_second(15080.0), "251.3");
+        assert_eq!(super::per_second(600000.0), "10,000");
     }
 }

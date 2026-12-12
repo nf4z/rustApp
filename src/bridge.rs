@@ -21,6 +21,8 @@ pub struct Player {
     pub egg: String,
     pub egg_asset: String,
     pub luck: Option<f64>,
+    /// As reported by the client, in hatches per minute.
+    pub hatch_rate: Option<f64>,
     /// False once the client has missed heartbeats for a few seconds.
     pub live: bool,
 }
@@ -35,13 +37,15 @@ impl Player {
         };
         let username = Some(text(payload.get("username"))).filter(|s| !s.is_empty())
             .unwrap_or_else(|| "unknown".into());
+        let number = |key: &str| text(payload.get(key)).replace(',', "").parse().ok().filter(|n: &f64| n.is_finite());
         let display_name = Some(text(payload.get("displayName"))).filter(|s| !s.is_empty())
             .unwrap_or_else(|| username.clone());
         Player {
             id: text(payload.get("userId")),
             egg: text(payload.get("currentEgg")),
             egg_asset: text(payload.get("config").and_then(|c| c.get("dashboardCurrentEggIcon"))),
-            luck: text(payload.get("luckPercent")).replace(',', "").parse().ok().filter(|n: &f64| n.is_finite()),
+            luck: number("luckPercent"),
+            hatch_rate: number("hatchRate"),
             live: true,
             username,
             display_name,
