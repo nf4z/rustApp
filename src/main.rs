@@ -182,7 +182,7 @@ impl eframe::App for Dashboard {
                                 let mut player_card = egui::Frame::group(ui.style());
                                 player_card.fill = egui::Color32::from_rgb(24, 29, 43);
                                 player_card.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(57, 69, 94));
-                                player_card.inner_margin = egui::Margin::same(14);
+                                player_card.inner_margin = egui::Margin::same(14.0);
                                 player_card.show(ui, |ui| {
                                 ui.set_min_width(card_width - 30.0);
                                 ui.set_min_height(300.0);
@@ -206,7 +206,7 @@ impl eframe::App for Dashboard {
                                     let mut egg_panel = egui::Frame::group(ui.style());
                                     egg_panel.fill = egui::Color32::from_rgb(17, 22, 34);
                                     egg_panel.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(43, 54, 76));
-                                    egg_panel.inner_margin = egui::Margin::same(10);
+                                    egg_panel.inner_margin = egui::Margin::same(10.0);
                                     egg_panel.show(ui, |ui| {
                                     ui.set_min_width(card_width - 54.0);
                                     ui.horizontal(|ui| {
