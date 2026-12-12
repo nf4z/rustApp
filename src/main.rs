@@ -23,8 +23,8 @@ struct Dashboard {
 }
 impl Dashboard {
     fn new() -> Self {
-        let (image_tx, image_jobs) = mpsc::sync_channel::<ImageJob>(32);
-        let (image_result_tx, image_rx) = mpsc::sync_channel::<ImageResult>(16);
+        let (image_tx, image_jobs) = mpsc::sync_channel::<ImageJob>(16);
+        let (image_result_tx, image_rx) = mpsc::sync_channel::<ImageResult>(4);
         let jobs = Arc::new(Mutex::new(image_jobs));
         thread::Builder::new().name("dashboard-image-worker".into()).spawn(move || {
             let client = match reqwest::blocking::Client::builder()
@@ -45,7 +45,7 @@ impl Dashboard {
                         .and_then(|v| v.get("imageUrl")).and_then(Value::as_str).ok_or("Roblox thumbnail is not ready")?;
                     let bytes = client.get(url).send().map_err(|e| e.to_string())?.error_for_status()
                         .map_err(|e| e.to_string())?.bytes().map_err(|e| e.to_string())?;
-                    if bytes.len() > 2 * 1024 * 1024 { return Err("Thumbnail exceeded 2 MiB limit".into()); }
+                    if bytes.len() > 512 * 1024 { return Err("Thumbnail exceeded 512 KiB limit".into()); }
                     Ok(bytes.to_vec())
                 })();
                 if image_result_tx.send(ImageResult { key: job.key, bytes: result }).is_err() { break; }
@@ -114,7 +114,7 @@ impl eframe::App for Dashboard {
                         self.texture_order.push_back(result.key.clone());
                     }
                     self.textures.insert(result.key, ctx.load_texture("dashboard-image", color, egui::TextureOptions::LINEAR));
-                    while self.texture_order.len() > 48 {
+                    while self.texture_order.len() > 24 {
                         if let Some(oldest) = self.texture_order.pop_front() { self.textures.remove(&oldest); }
                     }
                 }
