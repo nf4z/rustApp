@@ -5,31 +5,63 @@ use tiny_http::{Header, Method, Response, Server};
 #[derive(Clone)]
 pub struct Bridge { inner: Arc<Mutex<State>> }
 struct State {
-    latest: Option<Value>,
-    sessions: HashMap<String, (Value, Instant)>,
+    players: HashMap<String, (Player, Instant)>,
     last_seen: Option<Instant>,
     commands: VecDeque<Value>,
     next_id: u64,
-    acknowledgements: VecDeque<Value>,
-    request_count: u64,
+    last_result: Option<String>,
     port: u16,
 }
+/// Only what the UI shows is kept; the rest of each heartbeat is dropped.
 #[derive(Clone)]
+pub struct Player {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub egg: String,
+    pub egg_asset: String,
+    pub luck: Option<f64>,
+    /// False once the client has missed heartbeats for a few seconds.
+    pub live: bool,
+}
+impl Player {
+    fn from_heartbeat(payload: &Value) -> Self {
+        // Clients send these as strings or numbers. Cap the length so a bad
+        // payload can't bloat memory.
+        let text = |value: Option<&Value>| match value {
+            Some(Value::String(s)) => s.trim().chars().take(80).collect::<String>(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        };
+        let username = Some(text(payload.get("username"))).filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".into());
+        let display_name = Some(text(payload.get("displayName"))).filter(|s| !s.is_empty())
+            .unwrap_or_else(|| username.clone());
+        Player {
+            id: text(payload.get("userId")),
+            egg: text(payload.get("currentEgg")),
+            egg_asset: text(payload.get("config").and_then(|c| c.get("dashboardCurrentEggIcon"))),
+            luck: text(payload.get("luckPercent")).replace(',', "").parse().ok().filter(|n: &f64| n.is_finite()),
+            live: true,
+            username,
+            display_name,
+        }
+    }
+}
 pub struct Snapshot {
-    pub latest: Option<Value>,
-    pub sessions: Vec<Value>,
+    pub players: Vec<Player>,
     pub connected: bool,
-    pub age: Option<Duration>,
     pub queued: usize,
-    pub request_count: u64,
-    pub acknowledgements: Vec<Value>,
+    pub last_result: Option<String>,
     pub port: u16,
 }
+const FORGET_AFTER: Duration = Duration::from_secs(45);
+const STALE_AFTER: Duration = Duration::from_secs(5);
 impl Bridge {
     pub fn start() -> Self {
         let bridge = Self { inner: Arc::new(Mutex::new(State {
-            latest: None, sessions: HashMap::new(), last_seen: None, commands: VecDeque::new(), next_id: 1,
-            acknowledgements: VecDeque::new(), request_count: 0, port: 0,
+            players: HashMap::new(), last_seen: None, commands: VecDeque::new(), next_id: 1,
+            last_result: None, port: 0,
         })) };
         let state = bridge.inner.clone();
         thread::Builder::new().name("bgsi-local-bridge".into()).spawn(move || {
@@ -61,20 +93,15 @@ impl Bridge {
                         .and_then(|_| serde_json::from_str::<Value>(&body).ok());
                     match parsed {
                         Some(payload) if payload.is_object() => {
+                            let player = Player::from_heartbeat(&payload);
+                            let key = if player.id.is_empty() { player.username.clone() } else { player.id.clone() };
                             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                             let now = Instant::now();
-                            guard.latest = Some(payload.clone());
-                            let user_id = payload.get("userId").and_then(Value::as_str).filter(|s| !s.is_empty())
-                                .map(str::to_owned).unwrap_or_else(|| payload.get("username").and_then(Value::as_str).unwrap_or("unknown").to_owned());
-                            guard.sessions.insert(user_id, (payload.clone(), now));
-                            guard.sessions.retain(|_, (_, seen)| now.duration_since(*seen) < Duration::from_secs(45));
+                            guard.players.insert(key, (player, now));
+                            guard.players.retain(|_, (_, seen)| now.duration_since(*seen) < FORGET_AFTER);
                             guard.last_seen = Some(now);
-                            guard.request_count = guard.request_count.saturating_add(1);
-                            if let Some(results) = payload.get("commandResults").and_then(Value::as_array) {
-                                for result in results {
-                                    guard.acknowledgements.push_back(result.clone());
-                                }
-                                while guard.acknowledgements.len() > 100 { guard.acknowledgements.pop_front(); }
+                            if let Some(result) = payload.get("commandResults").and_then(Value::as_array).and_then(|r| r.last()) {
+                                guard.last_result = Some(result.to_string().chars().take(400).collect());
                             }
                             let commands: Vec<Value> = guard.commands.drain(..).collect();
                             let reply = json!({"ok":true,"relay":true,"protocol":2,"heartbeatSeconds":0.25,"commands":commands});
@@ -94,12 +121,20 @@ impl Bridge {
     }
     pub fn snapshot(&self) -> Snapshot {
         let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let age = state.last_seen.map(|t| t.elapsed());
-        let mut sessions: Vec<Value> = state.sessions.values().map(|(value, _)| value.clone()).collect();
-        sessions.sort_by(|a, b| a.get("username").and_then(Value::as_str).unwrap_or("").cmp(b.get("username").and_then(Value::as_str).unwrap_or("")));
-        Snapshot { latest: state.latest.clone(), sessions, connected: age.map(|a| a < Duration::from_secs(5)).unwrap_or(false),
-            age, queued: state.commands.len(), request_count: state.request_count,
-            acknowledgements: state.acknowledgements.iter().cloned().collect(), port: state.port }
+        // Expire here as well as on heartbeat, so the list still empties when
+        // every client has disconnected.
+        let mut players: Vec<Player> = state.players.values()
+            .filter(|(_, seen)| seen.elapsed() < FORGET_AFTER)
+            .map(|(player, seen)| Player { live: seen.elapsed() < STALE_AFTER, ..player.clone() })
+            .collect();
+        players.sort_by_cached_key(|p| (p.display_name.to_lowercase(), p.username.to_lowercase()));
+        Snapshot {
+            players,
+            connected: state.last_seen.is_some_and(|t| t.elapsed() < STALE_AFTER),
+            queued: state.commands.len(),
+            last_result: state.last_result.clone(),
+            port: state.port,
+        }
     }
     pub fn queue_config(&self, config: Value) -> Result<u64, String> {
         if !config.is_object() { return Err("Config must be a JSON object".into()); }
