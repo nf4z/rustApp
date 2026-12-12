@@ -11,3 +11,6 @@ The Windows app checks the latest release in `nf4z/rustApp` on startup and every
 GitHub Actions builds and publishes a Windows release on every push to main. Releases are versioned `0.1.<run_number>`. The repository must remain public so installed clients can read and download release assets without credentials. The workflow uses the repository-scoped `contents: write` permission.
 
 The first working installation must be a build containing the updater. Older copies of the app cannot gain updater functionality until replaced once.
+
+
+Release automation is enabled through GitHub Actions. The latest build is published as a GitHub Release when a commit lands on main.
