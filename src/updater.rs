@@ -1,5 +1,4 @@
 use reqwest::blocking::Client;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{fs, path::PathBuf, sync::mpsc::{self, Receiver}, thread, time::Duration};
 
