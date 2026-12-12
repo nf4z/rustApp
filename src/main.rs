@@ -164,52 +164,79 @@ impl eframe::App for Dashboard {
             if players.is_empty() { ui.label("No player heartbeats received yet. Join a game with BGSIScript running."); }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let needle = self.search.to_lowercase();
-                for player in &players {
-                    self.ensure_player_images(player);
-                    let username = player.get("username").and_then(Value::as_str).unwrap_or("Unknown");
-                    let display = player.get("displayName").and_then(Value::as_str).unwrap_or(username);
-                    if !needle.is_empty() && !format!("{display} {username}").to_lowercase().contains(&needle) { continue; }
-                    let user_key = player.get("userId").and_then(Value::as_str).map(|id| format!("user:{id}")).unwrap_or_default();
-                    let egg_asset = player.get("config").and_then(|c| c.get("dashboardCurrentEggIcon")).map(field_value).unwrap_or_default();
-                    let egg_key = if egg_asset == "—" { String::new() } else { format!("egg:{egg_asset}") };
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            if let Some(texture) = self.textures.get(&user_key) {
-                                ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(52.0, 52.0)));
-                            } else {
-                                ui.allocate_ui(egui::vec2(52.0, 52.0), |ui| { ui.centered_and_justified(|ui| { ui.label("👤"); }); });
-                            }
-                            ui.vertical(|ui| {
-                                ui.strong(display);
-                                ui.label(format!("@{username} · User ID {}", field(player,"userId")));
-                                ui.label(format!("{} · {} · {}s uptime", field(player,"status"), field(player,"gameName"), player.get("uptimeSeconds").and_then(Value::as_u64).unwrap_or(0)));
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.heading(format!("{}/min", format_number(&player.get("hatchRate").and_then(Value::as_u64).unwrap_or(0).to_string())));
+                let available = ui.available_width().max(320.0);
+                let columns = ((available / 340.0).floor() as usize).clamp(1, 4);
+                let card_width = ((available - (columns.saturating_sub(1) as f32 * 12.0)) / columns as f32).max(280.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+                    for player in &players {
+                        let username = player.get("username").and_then(Value::as_str).unwrap_or("Unknown");
+                        let display = player.get("displayName").and_then(Value::as_str).unwrap_or(username);
+                        if !needle.is_empty() && !format!("{display} {username}").to_lowercase().contains(&needle) { continue; }
+                        self.ensure_player_images(player);
+                        let user_key = player.get("userId").and_then(Value::as_str).map(|id| format!("user:{id}")).unwrap_or_default();
+                        let egg_asset = player.get("config").and_then(|c| c.get("dashboardCurrentEggIcon")).map(field_value).unwrap_or_default();
+                        let egg_key = if egg_asset == "—" || egg_asset.is_empty() { String::new() } else { format!("egg:{egg_asset}") };
+                        ui.allocate_ui_with_layout(egui::vec2(card_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
+                                ui.set_min_width(card_width - 30.0);
+                                ui.set_min_height(310.0);
+                                ui.horizontal(|ui| {
+                                    if let Some(texture) = self.textures.get(&user_key) {
+                                        ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(48.0, 48.0)));
+                                    } else {
+                                        ui.allocate_ui(egui::vec2(48.0, 48.0), |ui| { ui.centered_and_justified(|ui| { ui.label("👤"); }); });
+                                    }
+                                    ui.vertical(|ui| {
+                                        ui.strong(egui::RichText::new(display).size(15.0));
+                                        ui.label(egui::RichText::new(format!("@{}", username)).small().weak());
+                                        ui.label(egui::RichText::new(format!("ID {}", field(player,"userId"))).small().weak());
+                                    });
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.colored_label(egui::Color32::from_rgb(80, 205, 130), "●");
+                                    });
+                                });
+                                ui.add_space(10.0);
+                                egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                                    ui.set_min_width(card_width - 54.0);
+                                    ui.horizontal(|ui| {
+                                        if let Some(texture) = self.textures.get(&egg_key) {
+                                            ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(42.0, 42.0)));
+                                        } else {
+                                            ui.allocate_ui(egui::vec2(42.0, 42.0), |ui| { ui.centered_and_justified(|ui| { ui.label("🥚"); }); });
+                                        }
+                                        ui.vertical(|ui| {
+                                            ui.strong(field(player,"currentEgg"));
+                                            ui.label(egui::RichText::new(field(player,"status")).small().weak());
+                                        });
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.vertical(|ui| {
+                                                ui.heading(format_number(&player.get("hatchRate").and_then(Value::as_u64).unwrap_or(0).to_string()));
+                                                ui.label(egui::RichText::new("per min").small().weak());
+                                            });
+                                        });
+                                    });
+                                });
+                                ui.add_space(8.0);
+                                egui::Grid::new(format!("player-stats-{user_key}")).num_columns(3).spacing(egui::vec2(12.0, 12.0)).show(ui, |ui| {
+                                    stat_tile(ui,"Luck",field(player,"luckPercent"));
+                                    stat_tile(ui,"Secret luck",field(player,"secretLuck"));
+                                    stat_tile(ui,"Infinity luck",field(player,"infinityLuck"));
+                                    ui.end_row();
+                                    stat_tile(ui,"Shiny",field(player,"shinyChance"));
+                                    stat_tile(ui,"Mythic",field(player,"mythicChance"));
+                                    stat_tile(ui,"Hatch speed",field(player,"hatchSpeed"));
+                                    ui.end_row();
+                                    stat_tile(ui,"Hatches",field(player,"totalHatches"));
+                                    stat_tile(ui,"Bubbles",field(player,"bubbles"));
+                                    stat_tile(ui,"Storage",field(player,"storage"));
+                                });
+                                ui.add_space(8.0);
+                                ui.label(egui::RichText::new(format!("{} · {}s uptime · Best: {}", field(player,"gameName"), field(player,"uptimeSeconds"), field(player,"bestHatchName"))).small().weak());
                             });
                         });
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            if let Some(texture) = self.textures.get(&egg_key) {
-                                ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(44.0, 44.0)));
-                            } else {
-                                ui.allocate_ui(egui::vec2(44.0, 44.0), |ui| { ui.centered_and_justified(|ui| { ui.label("🥚"); }); });
-                            }
-                            ui.vertical(|ui| {
-                                ui.strong(field(player,"currentEgg"));
-                                ui.label("Current egg");
-                            });
-                            ui.separator();
-                            stat(ui,"Luck",field(player,"luckPercent"));
-                            stat(ui,"Best hatch",field(player,"bestHatchName"));
-                            stat(ui,"Secrets",field(player,"secretPetCount"));
-                            stat(ui,"Infinity",field(player,"infinityPetCount"));
-                            stat(ui,"Celestial",field(player,"celestialPetCount"));
-                        });
-                    });
-                    ui.add_space(5.0);
-                }
+                    }
+                });
             });
         });
     }
@@ -238,6 +265,12 @@ fn field(v: &Value, k: &str) -> String {
 }
 fn metric(ui: &mut egui::Ui, label: &str, value: String) {
     egui::Frame::group(ui.style()).show(ui, |ui| { ui.set_min_width(170.0); ui.label(egui::RichText::new(label).small().weak()); ui.heading(value); });
+}
+fn stat_tile(ui: &mut egui::Ui, label: &str, value: String) {
+    ui.vertical(|ui| {
+        ui.label(egui::RichText::new(label).small().weak());
+        ui.strong(value);
+    });
 }
 fn stat(ui: &mut egui::Ui, label: &str, value: String) {
     ui.vertical(|ui| { ui.label(egui::RichText::new(label).small().weak()); ui.strong(value); });
