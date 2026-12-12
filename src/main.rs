@@ -3,25 +3,54 @@ mod bridge;
 
 use eframe::egui;
 use serde_json::Value;
-use std::{collections::{HashMap, HashSet}, sync::mpsc::{self, Receiver, Sender}, thread, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet, VecDeque}, sync::{mpsc::{self, Receiver, SyncSender}, Arc, Mutex}, thread, time::{Duration, Instant}};
 
 struct ImageResult { key: String, bytes: Result<Vec<u8>, String> }
+struct ImageJob { key: String, endpoint: String }
 struct Dashboard {
     update_rx: Receiver<updater::UpdateMessage>,
     bridge: bridge::Bridge,
     config_json: String,
     bridge_message: String,
     search: String,
-    image_tx: Sender<ImageResult>,
+    image_tx: SyncSender<ImageJob>,
     image_rx: Receiver<ImageResult>,
     textures: HashMap<String, egui::TextureHandle>,
+    texture_order: VecDeque<String>,
     pending_images: HashSet<String>,
     update_status: String,
     last_image_retry: HashMap<String, Instant>,
 }
 impl Dashboard {
     fn new() -> Self {
-        let (image_tx, image_rx) = mpsc::channel();
+        let (image_tx, image_jobs) = mpsc::sync_channel::<ImageJob>(16);
+        let (image_result_tx, image_rx) = mpsc::sync_channel::<ImageResult>(4);
+        let jobs = Arc::new(Mutex::new(image_jobs));
+        thread::Builder::new().name("dashboard-image-worker".into()).spawn(move || {
+            let client = match reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(8)).pool_max_idle_per_host(4).build() {
+                Ok(client) => client,
+                Err(error) => { eprintln!("Image client initialization failed: {error}"); return; }
+            };
+            loop {
+                let job = {
+                    let receiver = jobs.lock().unwrap_or_else(|e| e.into_inner());
+                    receiver.recv()
+                };
+                let Ok(job) = job else { break };
+                let result = (|| -> Result<Vec<u8>, String> {
+                    let metadata: Value = client.get(&job.endpoint).send().map_err(|e| e.to_string())?
+                        .error_for_status().map_err(|e| e.to_string())?.json().map_err(|e| e.to_string())?;
+                    let url = metadata.get("data").and_then(Value::as_array).and_then(|a| a.first())
+                        .and_then(|v| v.get("imageUrl")).and_then(Value::as_str).ok_or("Roblox thumbnail is not ready")?;
+                    let bytes = client.get(url).send().map_err(|e| e.to_string())?.error_for_status()
+                        .map_err(|e| e.to_string())?.bytes().map_err(|e| e.to_string())?;
+                    if bytes.len() > 512 * 1024 { return Err("Thumbnail exceeded 512 KiB limit".into()); }
+                    Ok(bytes.to_vec())
+                })();
+                if image_result_tx.send(ImageResult { key: job.key, bytes: result }).is_err() { break; }
+            }
+        }).expect("dashboard image worker");
         Self {
             update_rx: updater::start(),
             bridge: bridge::Bridge::start(),
@@ -29,7 +58,7 @@ impl Dashboard {
             bridge_message: String::new(),
             search: String::new(),
             image_tx, image_rx,
-            textures: HashMap::new(),
+            textures: HashMap::new(), texture_order: VecDeque::new(),
             pending_images: HashSet::new(),
             update_status: "Checking for updates…".into(),
             last_image_retry: HashMap::new(),
@@ -40,19 +69,10 @@ impl Dashboard {
         if self.last_image_retry.get(&key).map(|t| t.elapsed() < Duration::from_secs(30)).unwrap_or(false) { return; }
         self.pending_images.insert(key.clone());
         self.last_image_retry.insert(key.clone(), Instant::now());
-        let tx = self.image_tx.clone();
-        thread::spawn(move || {
-            let result = (|| -> Result<Vec<u8>, String> {
-                let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(8)).build().map_err(|e| e.to_string())?;
-                let metadata: Value = client.get(&endpoint).send().map_err(|e| e.to_string())?
-                    .error_for_status().map_err(|e| e.to_string())?.json().map_err(|e| e.to_string())?;
-                let url = metadata.get("data").and_then(Value::as_array).and_then(|a| a.first())
-                    .and_then(|v| v.get("imageUrl")).and_then(Value::as_str).ok_or("Roblox thumbnail is not ready")?;
-                client.get(url).send().map_err(|e| e.to_string())?.error_for_status()
-                    .map_err(|e| e.to_string())?.bytes().map(|b| b.to_vec()).map_err(|e| e.to_string())
-            })();
-            let _ = tx.send(ImageResult { key, bytes: result });
-        });
+        if self.image_tx.try_send(ImageJob { key: key.clone(), endpoint }).is_err() {
+            self.pending_images.remove(&key);
+            self.last_image_retry.remove(&key);
+        }
     }
     fn ensure_player_images(&mut self, player: &Value) {
         if let Some(id) = player.get("userId").and_then(Value::as_str).filter(|s| s.chars().all(|c| c.is_ascii_digit())) {
@@ -86,10 +106,17 @@ impl eframe::App for Dashboard {
             self.pending_images.remove(&result.key);
             if let Ok(bytes) = result.bytes {
                 if let Ok(image) = image::load_from_memory(&bytes) {
-                    let image = image.to_rgba8();
+                    // Decode only small display thumbnails; avoid retaining full-size Roblox images.
+                    let image = image.thumbnail(96, 96).to_rgba8();
                     let size = [image.width() as usize, image.height() as usize];
                     let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+                    if !self.textures.contains_key(&result.key) {
+                        self.texture_order.push_back(result.key.clone());
+                    }
                     self.textures.insert(result.key, ctx.load_texture("dashboard-image", color, egui::TextureOptions::LINEAR));
+                    while self.texture_order.len() > 24 {
+                        if let Some(oldest) = self.texture_order.pop_front() { self.textures.remove(&oldest); }
+                    }
                 }
             }
         }
@@ -131,7 +158,7 @@ impl eframe::App for Dashboard {
             let rate: u64 = players.iter().map(|p| p.get("hatchRate").and_then(Value::as_u64).unwrap_or(0)).sum();
             ui.horizontal_wrapped(|ui| {
                 metric(ui, "PLAYERS", online.to_string());
-                metric(ui, "COMBINED HATCH RATE", format!("{rate}/min"));
+                metric(ui, "COMBINED HATCH RATE", format!("{}/min", format_number(&rate.to_string())));
             });
             ui.separator();
             if players.is_empty() { ui.label("No player heartbeats received yet. Join a game with BGSIScript running."); }
@@ -159,7 +186,7 @@ impl eframe::App for Dashboard {
                                 ui.label(format!("{} · {} · {}s uptime", field(player,"status"), field(player,"gameName"), player.get("uptimeSeconds").and_then(Value::as_u64).unwrap_or(0)));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.heading(format!("{}/min", player.get("hatchRate").and_then(Value::as_u64).unwrap_or(0)));
+                                ui.heading(format!("{}/min", format_number(&player.get("hatchRate").and_then(Value::as_u64).unwrap_or(0).to_string())));
                             });
                         });
                         ui.separator();
@@ -187,8 +214,28 @@ impl eframe::App for Dashboard {
         });
     }
 }
+fn format_number(value: &str) -> String {
+    let (integer, fraction) = value.split_once('.').unwrap_or((value, ""));
+    let negative = integer.starts_with('-');
+    let digits = integer.trim_start_matches('-');
+    let mut grouped = String::with_capacity(value.len() + value.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 { grouped.push(','); }
+        grouped.push(ch);
+    }
+    if negative { grouped.insert(0, '-'); }
+    if !fraction.is_empty() { grouped.push('.'); grouped.push_str(fraction); }
+    grouped
+}
 fn field_value(v: &Value) -> String { v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()) }
-fn field(v: &Value, k: &str) -> String { v.get(k).map(|x| if let Some(s)=x.as_str(){s.into()}else{x.to_string()}).unwrap_or_else(|| "—".into()) }
+fn field(v: &Value, k: &str) -> String {
+    v.get(k).map(|x| {
+        let raw = if let Some(s) = x.as_str() { s.to_owned() } else { x.to_string() };
+        let numeric = raw.chars().all(|ch| ch.is_ascii_digit() || ch == '.' || ch == '-')
+            && raw.chars().any(|ch| ch.is_ascii_digit());
+        if numeric { format_number(&raw) } else { raw }
+    }).unwrap_or_else(|| "—".into())
+}
 fn metric(ui: &mut egui::Ui, label: &str, value: String) {
     egui::Frame::group(ui.style()).show(ui, |ui| { ui.set_min_width(170.0); ui.label(egui::RichText::new(label).small().weak()); ui.heading(value); });
 }
