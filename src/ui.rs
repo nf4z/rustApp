@@ -1,25 +1,27 @@
-//! The dashboard view: a small header and one row per player.
+//! The dashboard view: a header and one row per player. Clicking a player
+//! opens their inventory (see `pets`).
 
 use crate::{bridge::{Player, Snapshot}, theme::{self, *}, Dashboard};
-use eframe::egui::{self, pos2, vec2, Align, Align2, Layout, Rect, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align, Align2, FontId, Id, Layout, Rect, Sense, Ui};
 use serde_json::Value;
 
-const ROW: f32 = 56.0;
-const PAD: f32 = 10.0;
-const AVATAR: f32 = 36.0;
+const ROW: f32 = 64.0;
+const ROW_GAP: f32 = 6.0;
+const PAD: f32 = 14.0;
+const AVATAR: f32 = 40.0;
 
 /// Horizontal positions shared by the column labels and every row.
 struct Columns { name: (f32, f32), egg: (f32, f32), rate: f32, luck: f32 }
 
 impl Columns {
     fn new(row: Rect) -> Self {
-        let start = row.left() + PAD + AVATAR + 12.0;
-        let luck = row.right() - PAD;
-        let rate = luck - 100.0;
-        let space = rate - 90.0 - start;
+        let start = row.left() + PAD + AVATAR + 14.0;
+        let luck = row.right() - PAD - 22.0;
+        let rate = luck - 110.0;
+        let space = rate - 110.0 - start;
         Columns {
-            name: (start, space * 0.55 - 12.0),
-            egg: (start + space * 0.55, space * 0.45),
+            name: (start, space * 0.5 - 12.0),
+            egg: (start + space * 0.5, space * 0.5),
             rate,
             luck,
         }
@@ -27,33 +29,42 @@ impl Columns {
 }
 
 pub fn show(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
+    if app.pets.player.is_some() {
+        crate::pets::show(app, ctx, snap);
+        return;
+    }
     header(app, ctx, snap);
     if app.show_config { config_panel(app, ctx, snap); }
     egui::CentralPanel::default()
-        .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::symmetric(16.0, 0.0)))
+        .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::symmetric(20.0, 0.0)))
         .show(ctx, |ui| players(app, ui, snap));
 }
 
 fn header(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
     egui::TopBottomPanel::top("header")
         .show_separator_line(false)
-        .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin { left: 26.0, right: 16.0, top: 16.0, bottom: 10.0 }))
+        .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin { left: 20.0, right: 20.0, top: 20.0, bottom: 14.0 }))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(8.0, 32.0), Sense::hover());
-                ui.painter().circle_filled(rect.center(), 3.5, if snap.connected { GREEN } else { MUTED });
-                let count = snap.players.len();
-                // Players who stopped reporting don't add to the total.
-                let total: f64 = snap.players.iter().filter(|p| p.live).filter_map(|p| p.hatch_rate).sum();
-                let plural = if count == 1 { "" } else { "s" };
-                ui.label(egui::RichText::new(format!("{count} player{plural} - {} / s", per_second(total))).size(15.0));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(egui::RichText::new("Players").size(22.0).color(TEXT));
+                    ui.horizontal(|ui| {
+                        let (dot, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
+                        if snap.connected { ui.painter().circle_filled(dot.center(), 6.5, GREEN.linear_multiply(0.15)); }
+                        ui.painter().circle_filled(dot.center(), 3.5, if snap.connected { GREEN } else { FAINT });
+                        let count = snap.players.len();
+                        // Players who stopped reporting don't add to the total.
+                        let total: f64 = snap.players.iter().filter(|p| p.live).filter_map(|p| p.hatch_rate).sum();
+                        let plural = if count == 1 { "" } else { "s" };
+                        ui.label(egui::RichText::new(format!("{count} connected account{plural}  ·  {} hatches / min", group(total.round())))
+                            .size(12.5).color(MUTED));
+                    });
+                });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let label = if app.show_config { "Close" } else { "Config" };
                     if theme::button(ui, label, true).clicked() { app.show_config = !app.show_config; }
-                    ui.add(egui::TextEdit::singleline(&mut app.search)
-                        .hint_text("Search")
-                        .margin(egui::Margin::symmetric(10.0, 8.0))
-                        .desired_width(160.0));
+                    theme::search(ui, &mut app.search, "Search players", 200.0);
                 });
             });
             // Only speak up about updates when something needs attention.
@@ -68,11 +79,12 @@ fn small(ui: &mut Ui, text: &str) {
 fn config_panel(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
     egui::TopBottomPanel::bottom("config")
         .resizable(false)
-        .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::same(16.0)))
+        .show_separator_line(false)
+        .frame(egui::Frame::none().fill(SURFACE).inner_margin(egui::Margin::same(18.0)))
         .show(ctx, |ui| {
             ui.add(egui::TextEdit::multiline(&mut app.config_json)
                 .code_editor().desired_rows(5).desired_width(f32::INFINITY)
-                .margin(egui::Margin::same(10.0)));
+                .margin(egui::Margin::same(12.0)));
 
             let parsed = serde_json::from_str::<Value>(&app.config_json);
             let problem = match &parsed {
@@ -120,28 +132,32 @@ fn players(app: &mut Dashboard, ui: &mut Ui, snap: &Snapshot) {
         } else if snap.port == 0 {
             ("Bridge could not start", "Ports 17676-17700 are all busy.".to_owned())
         } else {
-            ("No players yet", format!("Waiting for BGSIScript on port {}.", snap.port))
+            ("No players yet", format!("Waiting for larp on port {}.", snap.port))
         };
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.35);
-            ui.label(egui::RichText::new(title).size(16.0));
+            ui.label(egui::RichText::new(title).size(17.0));
             ui.label(egui::RichText::new(hint).color(MUTED));
         });
         return;
     }
 
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
     let columns = Columns::new(rect);
     let y = rect.center().y;
-    theme::text(ui, pos2(columns.name.0, y), Align2::LEFT_CENTER, columns.name.1, "Player", 11.0, MUTED);
-    theme::text(ui, pos2(columns.egg.0, y), Align2::LEFT_CENTER, columns.egg.1, "Egg", 11.0, MUTED);
-    theme::text(ui, pos2(columns.rate, y), Align2::RIGHT_CENTER, 80.0, "Hatch rate", 11.0, MUTED);
-    theme::text(ui, pos2(columns.luck, y), Align2::RIGHT_CENTER, 90.0, "Luck", 11.0, MUTED);
-    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, LINE));
+    for (x, align, width, label) in [
+        (columns.name.0, Align2::LEFT_CENTER, columns.name.1, "PLAYER"),
+        (columns.egg.0, Align2::LEFT_CENTER, columns.egg.1, "EGG"),
+        (columns.rate, Align2::RIGHT_CENTER, 100.0, "HATCHES / MIN"),
+        (columns.luck, Align2::RIGHT_CENTER, 100.0, "LUCK"),
+    ] {
+        theme::text(ui, pos2(x, y), align, width, label, 10.5, FAINT);
+    }
+    ui.add_space(4.0);
 
     ui.spacing_mut().item_spacing.y = 0.0;
     // Only the rows on screen are laid out and request thumbnails.
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, ROW, visible.len(), |ui, range| {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, ROW + ROW_GAP, visible.len(), |ui, range| {
         for player in &visible[range] {
             player_row(app, ui, player);
         }
@@ -149,46 +165,54 @@ fn players(app: &mut Dashboard, ui: &mut Ui, snap: &Snapshot) {
 }
 
 fn player_row(app: &mut Dashboard, ui: &mut Ui, player: &Player) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-    if response.hovered() {
-        ui.painter().rect_filled(rect.shrink2(vec2(0.0, 2.0)), 8.0, HOVER);
-    }
+    let (slot, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW + ROW_GAP), Sense::click());
+    let rect = Rect::from_min_size(slot.min, vec2(slot.width(), ROW));
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() { app.pets.open(player); }
+    let hover = fade(ui, Id::new(("player-row", &player.key)), response.hovered(), QUICK);
+    ui.painter().rect_filled(rect, 14.0, mix(SURFACE, RAISED, hover));
+
     let columns = Columns::new(rect);
     let y = rect.center().y;
     // Players who stopped reporting are dimmed until they drop off the list.
     let opacity = if player.live { 1.0 } else { 0.4 };
-    let (text, muted) = (TEXT.gamma_multiply(opacity), MUTED.gamma_multiply(opacity));
+    let (text, muted) = (TEXT.linear_multiply(opacity), MUTED.linear_multiply(opacity));
 
     let avatar = app.images.avatar(&player.id);
-    theme::thumbnail(ui, pos2(rect.left() + PAD + AVATAR / 2.0, y), AVATAR, avatar.as_ref(), opacity);
+    let center = pos2(rect.left() + PAD + AVATAR / 2.0, y);
+    ui.painter().circle_filled(center, AVATAR / 2.0, RAISED);
+    theme::thumbnail(ui, Id::new(("avatar", &player.id)), center, AVATAR, avatar.as_ref(), opacity, AVATAR / 2.0);
+    if player.live {
+        ui.painter().circle_filled(center + vec2(14.0, 14.0), 6.0, mix(SURFACE, RAISED, hover));
+        ui.painter().circle_filled(center + vec2(14.0, 14.0), 3.5, GREEN);
+    }
 
     let (x, width) = columns.name;
-    theme::text(ui, pos2(x, y - 9.0), Align2::LEFT_CENTER, width, &player.display_name, 14.0, text);
-    theme::text(ui, pos2(x, y + 9.0), Align2::LEFT_CENTER, width, &format!("@{}", player.username), 11.5, muted);
+    theme::text(ui, pos2(x, y - 9.0), Align2::LEFT_CENTER, width, &player.display_name, 14.5, text);
+    theme::text(ui, pos2(x, y + 10.0), Align2::LEFT_CENTER, width, &format!("@{}", player.username), 12.0, muted);
 
     let (mut x, mut width) = columns.egg;
-    if let Some(icon) = app.images.egg(&player.egg_asset) {
-        theme::thumbnail(ui, pos2(x + 13.0, y), 26.0, Some(&icon), opacity);
-        x += 34.0;
-        width -= 34.0;
+    if let Some(icon) = app.images.egg(&player.egg_asset, &player.egg) {
+        theme::thumbnail(ui, Id::new(("egg", &player.key)), pos2(x + 14.0, y), 28.0, Some(&icon), opacity, 6.0);
+        x += 36.0;
+        width -= 36.0;
     }
-    let egg = if player.egg.is_empty() { "—" } else { &player.egg };
-    theme::text(ui, pos2(x, y), Align2::LEFT_CENTER, width, egg, 13.0, text);
+    let egg = if player.egg.is_empty() { "Idle" } else { &player.egg };
+    theme::text(ui, pos2(x, y), Align2::LEFT_CENTER, width, egg, 13.0, if player.egg.is_empty() { muted } else { text });
 
-    let rate = player.hatch_rate.map(|r| format!("{} / s", per_second(r))).unwrap_or_else(|| "—".into());
-    theme::text(ui, pos2(columns.rate, y), Align2::RIGHT_CENTER, 90.0, &rate, 13.0, text);
+    let rate = player.hatch_rate.map(|r| group(r.round())).unwrap_or_else(|| "—".into());
+    theme::text(ui, pos2(columns.rate, y), Align2::RIGHT_CENTER, 100.0, &rate, 14.0, text);
 
-    let luck = player.luck.map(group).unwrap_or_else(|| "—".into());
-    theme::text(ui, pos2(columns.luck, y), Align2::RIGHT_CENTER, 90.0, &luck, 15.0, text);
-}
+    let luck = player.luck.map(|l| format!("{}%", group(l))).unwrap_or_else(|| "—".into());
+    theme::text(ui, pos2(columns.luck, y), Align2::RIGHT_CENTER, 100.0, &luck, 14.0, text);
 
-/// Clients report hatches per minute; show per second, to one decimal.
-fn per_second(per_minute: f64) -> String {
-    group((per_minute / 60.0 * 10.0).round() / 10.0)
+    // A chevron that slides in on hover says the row opens something.
+    let chevron_x = rect.right() - PAD - 4.0 + 4.0 * (1.0 - hover);
+    ui.painter().text(pos2(chevron_x, y - 1.0), Align2::RIGHT_CENTER, "›", FontId::proportional(20.0), mix(FAINT, TEXT, hover));
 }
 
 /// `1234567.5` becomes `1,234,567.5`, with at most two decimals.
-fn group(number: f64) -> String {
+pub fn group(number: f64) -> String {
     let fixed = format!("{:.2}", number.abs());
     let (integer, fraction) = fixed.split_once('.').unwrap_or((&fixed, ""));
     let mut out = String::from(if number < 0.0 { "-" } else { "" });
@@ -208,11 +232,5 @@ mod tests {
         assert_eq!(super::group(0.0), "0");
         assert_eq!(super::group(15080.0), "15,080");
         assert_eq!(super::group(-52376.661), "-52,376.66");
-    }
-
-    #[test]
-    fn converts_to_per_second() {
-        assert_eq!(super::per_second(15080.0), "251.3");
-        assert_eq!(super::per_second(600000.0), "10,000");
     }
 }
