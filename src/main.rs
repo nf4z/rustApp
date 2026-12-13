@@ -1,5 +1,7 @@
 mod bridge;
 mod images;
+mod inventory;
+mod pets;
 mod theme;
 mod ui;
 mod updater;
@@ -12,6 +14,7 @@ pub struct Dashboard {
     update_problem: Option<String>,
     bridge: bridge::Bridge,
     images: images::Images,
+    pets: pets::PetView,
     search: String,
     show_config: bool,
     config_json: String,
@@ -26,6 +29,7 @@ impl Dashboard {
             update_problem: None,
             bridge: bridge::Bridge::start(),
             images: images::Images::start(ctx),
+            pets: pets::PetView::default(),
             search: String::new(),
             show_config: false,
             config_json: "{\n  \"autoHatch\": true\n}".into(),
@@ -68,7 +72,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Roblox Archive Dashboard")
-            .with_inner_size([680.0, 720.0])
+            .with_inner_size([900.0, 760.0])
             .with_min_inner_size([600.0, 360.0]),
         renderer: eframe::Renderer::Glow,
         vsync: true,

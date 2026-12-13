@@ -1,11 +1,15 @@
 use serde_json::{json, Value};
 use std::{collections::{HashMap, VecDeque}, io::Read, sync::{Arc, Mutex}, thread, time::{Duration, Instant}};
+
+use crate::inventory::Inventory;
 use tiny_http::{Header, Method, Response, Server};
 
 #[derive(Clone)]
 pub struct Bridge { inner: Arc<Mutex<State>> }
 struct State {
     players: HashMap<String, (Player, Instant)>,
+    /// Recent hatch-rate reports per player, for a steady average.
+    rates: HashMap<String, VecDeque<(Instant, f64)>>,
     last_seen: Option<Instant>,
     commands: VecDeque<Value>,
     next_id: u64,
@@ -15,16 +19,22 @@ struct State {
 /// Only what the UI shows is kept; the rest of each heartbeat is dropped.
 #[derive(Clone)]
 pub struct Player {
+    /// What the bridge files this player under: the user id, or the username.
+    pub key: String,
     pub id: String,
     pub username: String,
     pub display_name: String,
     pub egg: String,
     pub egg_asset: String,
     pub luck: Option<f64>,
-    /// As reported by the client, in hatches per minute.
+    /// Hatches per minute, averaged over the last `RATE_WINDOW`. Larp
+    /// measures it over only 5 seconds, so single reports jump around.
     pub hatch_rate: Option<f64>,
     /// False once the client has missed heartbeats for a few seconds.
     pub live: bool,
+    /// Clients only send their pets when they change, so the last copy is kept
+    /// across heartbeats. Shared, so snapshots don't copy every pet each frame.
+    pub inventory: Option<Arc<Inventory>>,
 }
 impl Player {
     fn from_heartbeat(payload: &Value) -> Self {
@@ -40,8 +50,12 @@ impl Player {
         let number = |key: &str| text(payload.get(key)).replace(',', "").parse().ok().filter(|n: &f64| n.is_finite());
         let display_name = Some(text(payload.get("displayName"))).filter(|s| !s.is_empty())
             .unwrap_or_else(|| username.clone());
+        let id = text(payload.get("userId"));
         Player {
-            id: text(payload.get("userId")),
+            key: if id.is_empty() { username.clone() } else { id.clone() },
+            inventory: payload.get("inventory").and_then(Value::as_array)
+                .map(|stacks| Arc::new(Inventory::from_stacks(stacks))),
+            id,
             egg: text(payload.get("currentEgg")),
             egg_asset: text(payload.get("config").and_then(|c| c.get("dashboardCurrentEggIcon"))),
             luck: number("luckPercent"),
@@ -61,10 +75,11 @@ pub struct Snapshot {
 }
 const FORGET_AFTER: Duration = Duration::from_secs(45);
 const STALE_AFTER: Duration = Duration::from_secs(5);
+const RATE_WINDOW: Duration = Duration::from_secs(30);
 impl Bridge {
     pub fn start() -> Self {
         let bridge = Self { inner: Arc::new(Mutex::new(State {
-            players: HashMap::new(), last_seen: None, commands: VecDeque::new(), next_id: 1,
+            players: HashMap::new(), rates: HashMap::new(), last_seen: None, commands: VecDeque::new(), next_id: 1,
             last_result: None, port: 0,
         })) };
         let state = bridge.inner.clone();
@@ -97,12 +112,26 @@ impl Bridge {
                         .and_then(|_| serde_json::from_str::<Value>(&body).ok());
                     match parsed {
                         Some(payload) if payload.is_object() => {
-                            let player = Player::from_heartbeat(&payload);
-                            let key = if player.id.is_empty() { player.username.clone() } else { player.id.clone() };
+                            // Parsed before taking the lock: an inventory can be a few
+                            // thousand pets.
+                            let mut player = Player::from_heartbeat(&payload);
                             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                             let now = Instant::now();
-                            guard.players.insert(key, (player, now));
+                            if player.inventory.is_none() {
+                                player.inventory = guard.players.get(&player.key).and_then(|(old, _)| old.inventory.clone());
+                            }
+                            if let Some(rate) = player.hatch_rate {
+                                let samples = guard.rates.entry(player.key.clone()).or_default();
+                                samples.push_back((now, rate));
+                                while samples.front().is_some_and(|(at, _)| now.duration_since(*at) > RATE_WINDOW) {
+                                    samples.pop_front();
+                                }
+                                player.hatch_rate = Some(average(samples));
+                            }
+                            guard.players.insert(player.key.clone(), (player, now));
                             guard.players.retain(|_, (_, seen)| now.duration_since(*seen) < FORGET_AFTER);
+                            let State { players, rates, .. } = &mut *guard;
+                            rates.retain(|key, _| players.contains_key(key));
                             guard.last_seen = Some(now);
                             if let Some(result) = payload.get("commandResults").and_then(Value::as_array).and_then(|r| r.last()) {
                                 guard.last_result = Some(result.to_string().chars().take(400).collect());
@@ -151,6 +180,19 @@ impl Bridge {
         Ok(id)
     }
 }
+/// Time-weighted mean, so a burst of fast heartbeats doesn't outweigh the rest.
+fn average(samples: &VecDeque<(Instant, f64)>) -> f64 {
+    let mut weighted = 0.0;
+    let mut total = 0.0;
+    for (index, (at, rate)) in samples.iter().enumerate() {
+        let next = samples.get(index + 1).map_or(*at + Duration::from_millis(250), |(n, _)| *n);
+        let weight = next.duration_since(*at).as_secs_f64().max(0.001);
+        weighted += rate * weight;
+        total += weight;
+    }
+    if total > 0.0 { weighted / total } else { 0.0 }
+}
+
 fn json_header() -> Header {
     Header::from_bytes("Content-Type", "application/json; charset=utf-8").expect("valid response header")
 }
