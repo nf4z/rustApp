@@ -84,6 +84,16 @@ impl Pet {
         Some(pet)
     }
 
+    /// True when every word appears in the pet's name, rarity, variants or enchants.
+    pub fn matches(&self, words: &[String]) -> bool {
+        words.iter().all(|w| self.search.contains(w.as_str()))
+    }
+
+    /// Rarity, then variants: how the game ranks pets, ignoring stack size.
+    pub fn tier(&self) -> (i32, bool, bool, bool, bool) {
+        (self.rank.map_or(-1, |r| r as i32), self.super_, self.mythic && self.shiny, self.mythic, self.shiny)
+    }
+
     /// Variant tags in the order the game prints them.
     pub fn variants(&self) -> Vec<&'static str> {
         [(self.super_, "Super"), (self.xl, "XL"), (self.shiny, "Shiny"), (self.mythic, "Mythic")]
@@ -107,8 +117,13 @@ impl Inventory {
 }
 
 /// Rarest first, then variants, then the bigger stack.
-fn sort_key(pet: &Pet) -> (i32, bool, bool, bool, bool, u64) {
-    (pet.rank.map_or(-1, |r| r as i32), pet.super_, pet.mythic && pet.shiny, pet.mythic, pet.shiny, pet.amount)
+fn sort_key(pet: &Pet) -> ((i32, bool, bool, bool, bool), u64) {
+    (pet.tier(), pet.amount)
+}
+
+/// A search box's text as lowercase words.
+pub fn words(query: &str) -> Vec<String> {
+    query.to_lowercase().split_whitespace().map(str::to_owned).collect()
 }
 
 pub fn rank_of(rarity: &str) -> Option<usize> {
@@ -150,7 +165,7 @@ pub struct Filter {
 impl Filter {
     /// Indices into `inventory.pets` that pass, in display order.
     pub fn apply(&self, inventory: &Inventory) -> Vec<usize> {
-        let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        let words = words(&self.search);
         let mut hits: Vec<usize> = inventory.pets.iter().enumerate().filter(|(_, pet)| {
             (self.rarities == 0 || pet.rank.is_some_and(|r| self.rarities & (1 << r) != 0))
                 && (!self.shiny || pet.shiny)
@@ -158,7 +173,7 @@ impl Filter {
                 && (!self.xl || pet.xl)
                 && (!self.super_ || pet.super_)
                 && (!self.equipped || pet.equipped > 0)
-                && words.iter().all(|w| pet.search.contains(w.as_str()))
+                && pet.matches(&words)
         }).map(|(i, _)| i).collect();
         let pets = &inventory.pets;
         match self.sort {
