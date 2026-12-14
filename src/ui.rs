@@ -37,7 +37,18 @@ pub fn show(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
     if app.show_config { config_panel(app, ctx, snap); }
     egui::CentralPanel::default()
         .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::symmetric(20.0, 0.0)))
-        .show(ctx, |ui| players(app, ui, snap));
+        .show(ctx, |ui| {
+            // Cross-fade between the player list and pet search results.
+            let searching = app.global.active();
+            let t = ease(ui.ctx().animate_bool_with_time(Id::new("global-search-view"), searching, SMOOTH));
+            if searching {
+                ui.set_opacity(t);
+                crate::global::show(app, ui, snap);
+            } else {
+                ui.set_opacity(1.0 - t);
+                players(app, ui, snap);
+            }
+        });
 }
 
 fn header(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
@@ -67,6 +78,10 @@ fn header(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
                     theme::search(ui, &mut app.search, "Search players", 200.0);
                 });
             });
+            ui.add_space(14.0);
+            let pets = theme::search(ui, &mut app.global.query, "Search pets in every inventory", ui.available_width());
+            let _ = pets;
+            if app.global.active() && ui.input(|i| i.key_pressed(egui::Key::Escape)) { app.global.query.clear(); }
             // Only speak up about updates when something needs attention.
             if let Some(problem) = &app.update_problem { small(ui, problem); }
         });

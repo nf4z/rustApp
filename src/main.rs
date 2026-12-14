@@ -1,4 +1,5 @@
 mod bridge;
+mod global;
 mod images;
 mod inventory;
 mod pets;
@@ -15,6 +16,7 @@ pub struct Dashboard {
     bridge: bridge::Bridge,
     images: images::Images,
     pets: pets::PetView,
+    global: global::GlobalSearch,
     search: String,
     show_config: bool,
     config_json: String,
@@ -30,6 +32,7 @@ impl Dashboard {
             bridge: bridge::Bridge::start(),
             images: images::Images::start(ctx),
             pets: pets::PetView::default(),
+            global: global::GlobalSearch::default(),
             search: String::new(),
             show_config: false,
             config_json: "{\n  \"autoHatch\": true\n}".into(),

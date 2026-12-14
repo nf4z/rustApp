@@ -38,6 +38,16 @@ impl PetView {
         *self = PetView { player: Some(player.key.clone()), ..Default::default() };
     }
 
+    /// Opens `player`'s inventory searched for `search`, with one pet's details showing.
+    pub fn open_at(&mut self, player: &str, search: &str, pet: &str) {
+        *self = PetView {
+            player: Some(player.to_owned()),
+            filter: Filter { search: search.to_owned(), ..Default::default() },
+            open: Some(pet.to_owned()),
+            ..Default::default()
+        };
+    }
+
     fn visible(&mut self, inventory: &Arc<Inventory>) -> Arc<Vec<usize>> {
         let id = Arc::as_ptr(inventory) as usize;
         match &self.cache {

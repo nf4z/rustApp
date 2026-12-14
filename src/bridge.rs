@@ -17,7 +17,7 @@ struct State {
     port: u16,
 }
 /// Only what the UI shows is kept; the rest of each heartbeat is dropped.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Player {
     /// What the bridge files this player under: the user id, or the username.
     pub key: String,
@@ -37,6 +37,11 @@ pub struct Player {
     pub inventory: Option<Arc<Inventory>>,
 }
 impl Player {
+    #[cfg(test)]
+    pub fn test(key: &str) -> Self {
+        Player { key: key.into(), id: key.into(), username: key.into(), display_name: key.into(), ..Default::default() }
+    }
+
     fn from_heartbeat(payload: &Value) -> Self {
         // Clients send these as strings or numbers. Cap the length so a bad
         // payload can't bloat memory.
