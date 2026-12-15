@@ -31,7 +31,13 @@ pub struct PetView {
     cache: Option<(usize, Filter, Arc<Vec<usize>>)>,
     /// When the view opened, for its fade-in.
     opened_at: Option<f64>,
+    /// Pets or items.
+    pub section: Section,
+    pub items: crate::itemview::ItemView,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Section { #[default] Pets, Items }
 
 impl PetView {
     pub fn open(&mut self, player: &Player) {
@@ -62,7 +68,7 @@ impl PetView {
 }
 
 pub fn show(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && app.pets.open.take().is_none() {
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !app.pets.items.close_drawer() && app.pets.open.take().is_none() {
         app.pets.player = None;
     }
     let key = app.pets.player.clone().unwrap_or_default();
@@ -79,6 +85,12 @@ pub fn show(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
             let t = ((now - opened) as f32 / SMOOTH).min(1.0);
             if t < 1.0 { ui.ctx().request_repaint(); }
             ui.set_opacity(ease(t));
+            if app.pets.section == Section::Items {
+                return match player {
+                    Some(player) => crate::itemview::show(app, ui, player, snap),
+                    None => centered(ui, "Player went offline", "Their items are cleared once they stop reporting."),
+                };
+            }
             let Some(inventory) = &inventory else {
                 let (title, hint) = if player.is_none() {
                     ("Player went offline", "Their inventory is cleared once they stop reporting.")
@@ -102,7 +114,13 @@ pub fn show(app: &mut Dashboard, ctx: &egui::Context, snap: &Snapshot) {
     } else {
         app.pets.open = None;
     }
+    if app.pets.section == Section::Items {
+        app.pets.open = None;
+    } else {
+        app.pets.items.close_drawer();
+    }
     drawer(app, ctx);
+    crate::itemview::drawer(app, ctx, player, snap);
 }
 
 fn header_bar(app: &mut Dashboard, ctx: &egui::Context, player: Option<&Player>, inventory: Option<&Inventory>) {
@@ -121,7 +139,18 @@ fn header_bar(app: &mut Dashboard, ctx: &egui::Context, player: Option<&Player>,
                 theme::thumbnail(ui, Id::new(("avatar", &player.id)), center, 40.0, avatar.as_ref(), 1.0, 20.0);
 
                 let mut right = rect.right();
-                if let Some(inv) = inventory {
+                // Pets or items, at the far right.
+                let sections = [(Section::Pets, "Pets"), (Section::Items, "Items")];
+                let switch = Rect::from_min_max(pos2(right - 150.0, rect.top()), rect.max);
+                let mut switch_ui = ui.new_child(egui::UiBuilder::new().max_rect(switch).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                theme::segmented(&mut switch_ui, "inventory-section", &mut app.pets.section, &sections);
+                right = switch_ui.min_rect().left() - 10.0;
+                if let Some(items) = player.items.as_ref().filter(|_| app.pets.section == Section::Items) {
+                    let total: u64 = items.iter().map(|i| i.amount).sum();
+                    for (value, label) in [(group(items.len() as f64), "kinds"), (group(total as f64), "items")] {
+                        right -= stat_chip(ui, pos2(right, rect.center().y), &value, label) + 8.0;
+                    }
+                } else if let Some(inv) = inventory {
                     for (value, label) in [
                         (ago(inv.received.elapsed().as_secs()), ""),
                         (group(inv.pets.len() as f64), "stacks"),
@@ -135,6 +164,13 @@ fn header_bar(app: &mut Dashboard, ctx: &egui::Context, player: Option<&Player>,
                 theme::text(ui, pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, width, &player.display_name, 17.0, TEXT);
                 theme::text(ui, pos2(x, rect.center().y + 11.0), Align2::LEFT_CENTER, width, &format!("@{}", player.username), 12.0, MUTED);
             });
+            if app.pets.section == Section::Items {
+                if let Some(items) = player.and_then(|p| p.items.clone()) {
+                    ui.add_space(10.0);
+                    crate::itemview::controls(&mut app.pets.items, ui, &items);
+                }
+                return;
+            }
             let Some(inventory) = inventory else { return };
             ui.add_space(10.0);
             ui.horizontal(|ui| {

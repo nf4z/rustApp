@@ -2,6 +2,8 @@ mod bridge;
 mod global;
 mod images;
 mod inventory;
+mod items;
+mod itemview;
 mod pets;
 mod theme;
 mod ui;
